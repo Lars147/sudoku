@@ -58,15 +58,25 @@
   .theme:hover{background:var(--peer)}
   @media (max-width:460px){.sub{display:none}}
 
-  /* Difficulty segmented control */
-  .diff{display:flex;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:4px;gap:2px;margin-bottom:12px}
-  .diff button{
-    flex:1;border:none;background:transparent;font-family:var(--ui);font-weight:500;
-    font-size:13px;color:var(--muted);padding:8px 4px;border-radius:8px;cursor:pointer;
-    transition:background .15s,color .15s;
+  /* Difficulty slider */
+  .level{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:13px 15px 11px;margin-bottom:12px}
+  .level-head{display:flex;align-items:baseline;gap:9px;margin-bottom:9px}
+  .level-name{font-weight:700;font-size:15px;letter-spacing:.02em}
+  .level-desc{color:var(--muted);font-size:12.5px}
+  .spin{display:none;width:13px;height:13px;border:2px solid var(--line);border-top-color:var(--accent);
+    border-radius:50%;animation:spin .7s linear infinite;align-self:center}
+  body.generating .spin{display:inline-block}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .level input[type=range]{
+    -webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:4px;outline:none;cursor:pointer;margin:2px 0;
+    background:linear-gradient(to right,var(--accent) 0%,var(--accent) var(--pct,20%),var(--line) var(--pct,20%),var(--line) 100%);
   }
-  .diff button:hover{color:var(--ink)}
-  .diff button[aria-pressed="true"]{background:var(--ink);color:#fff}
+  .level input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;
+    background:var(--accent);border:3px solid var(--panel);box-shadow:0 1px 5px rgba(0,0,0,.3);cursor:pointer}
+  .level input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;
+    background:var(--accent);border:3px solid var(--panel);box-shadow:0 1px 5px rgba(0,0,0,.3);cursor:pointer}
+  .level input[type=range]:focus-visible{box-shadow:0 0 0 3px var(--sel)}
+  .level-scale{display:flex;justify-content:space-between;color:var(--muted);font-size:10.5px;letter-spacing:.03em;margin-top:5px}
 
   /* Status bar */
   .status{display:flex;align-items:center;gap:14px;margin-bottom:12px;font-size:13px;color:var(--muted)}
@@ -152,7 +162,7 @@
   .win p b{font-family:var(--num);color:var(--ink);font-variant-numeric:tabular-nums}
   .win button{font-family:var(--ui);font-weight:500;font-size:14px;color:#fff;background:var(--accent);border:none;border-radius:10px;padding:11px 22px;cursor:pointer}
   @keyframes pop{from{transform:scale(.9);opacity:0}to{transform:scale(1);opacity:1}}
-  @media (prefers-reduced-motion:reduce){.win .card{animation:none}*{transition:none!important}}
+  @media (prefers-reduced-motion:reduce){.win .card{animation:none}.spin{animation:none}*{transition:none!important}}
 </style>
 </head>
 <body>
@@ -164,11 +174,14 @@
     <button class="theme" id="theme" aria-label="Dunkelmodus umschalten">☾</button>
   </header>
 
-  <div class="diff" id="diff" role="group" aria-label="Schwierigkeit">
-    <button data-d="leicht">Leicht</button>
-    <button data-d="mittel">Mittel</button>
-    <button data-d="schwer">Schwer</button>
-    <button data-d="experte">Experte</button>
+  <div class="level">
+    <div class="level-head">
+      <span class="level-name" id="levelName">Mittel</span>
+      <span class="level-desc" id="levelDesc">Etwas Kombinieren nötig</span>
+      <span class="spin" id="spin" aria-hidden="true"></span>
+    </div>
+    <input type="range" id="level" min="1" max="6" step="1" value="2" aria-label="Schwierigkeit">
+    <div class="level-scale" aria-hidden="true"><span>Leicht</span><span>Diabolisch</span></div>
   </div>
 
   <div class="status">
@@ -269,24 +282,41 @@ function countSolutions(board, limit){
   return count;
 }
 
-const GIVENS = { leicht:46, mittel:36, schwer:31, experte:27 };
+/* ---------- Schwierigkeits-Grader (nach benötigten Lösetechniken) ---------- */
+const ALL=0x1FF;
+function bitcount(x){let c=0;while(x){x&=x-1;c++;}return c;}
+const BIT2D={}; for(let _d=1;_d<=9;_d++) BIT2D[1<<(_d-1)]=_d;
+const ROWS=[],COLS=[],BOXES=[],PEERS=[];
+for(let r=0;r<9;r++){ROWS[r]=[];for(let c=0;c<9;c++)ROWS[r].push(r*9+c);}
+for(let c=0;c<9;c++){COLS[c]=[];for(let r=0;r<9;r++)COLS[c].push(r*9+c);}
+for(let b=0;b<9;b++){BOXES[b]=[];const br=Math.floor(b/3)*3,bc=(b%3)*3;for(let dr=0;dr<3;dr++)for(let dc=0;dc<3;dc++)BOXES[b].push((br+dr)*9+(bc+dc));}
+const UNITS=[...ROWS,...COLS,...BOXES];
+for(let i=0;i<N;i++){const s=new Set();const r=Math.floor(i/9),c=i%9,b=Math.floor(r/3)*3+Math.floor(c/3);for(const j of ROWS[r])if(j!==i)s.add(j);for(const j of COLS[c])if(j!==i)s.add(j);for(const j of BOXES[b])if(j!==i)s.add(j);PEERS[i]=[...s];}
+function kcombos(arr,k){const res=[];const n=arr.length;(function go(st,cb){if(cb.length===k){res.push(cb.slice());return;}for(let i=st;i<n;i++){cb.push(arr[i]);go(i+1,cb);cb.pop();}})(0,[]);return res;}
+function gInit(board){const val=board.slice();const cand=new Array(N).fill(ALL);for(let i=0;i<N;i++)if(val[i]!==0)cand[i]=1<<(val[i]-1);for(let i=0;i<N;i++)if(val[i]!==0){const bit=1<<(val[i]-1);for(const p of PEERS[i])if(val[p]===0)cand[p]&=~bit;}return {val,cand};}
+function gPlace(s,i,d){const bit=1<<(d-1);s.val[i]=d;s.cand[i]=bit;for(const p of PEERS[i])if(s.val[p]===0&&(s.cand[p]&bit)){s.cand[p]&=~bit;if(s.cand[p]===0)return false;}return true;}
+function tNakedSingle(s){for(let i=0;i<N;i++)if(s.val[i]===0&&bitcount(s.cand[i])===1){gPlace(s,i,BIT2D[s.cand[i]]);return true;}return false;}
+function tHiddenSingle(s){for(const u of UNITS)for(let d=1;d<=9;d++){const bit=1<<(d-1);let spot=-1,cnt=0,al=false;for(const i of u){if(s.val[i]===d){al=true;break;}if(s.val[i]===0&&(s.cand[i]&bit)){cnt++;spot=i;}}if(!al&&cnt===1){gPlace(s,spot,d);return true;}}return false;}
+function tLocked(s){for(let b=0;b<9;b++){const box=BOXES[b];for(let d=1;d<=9;d++){const bit=1<<(d-1);const cw=box.filter(i=>s.val[i]===0&&(s.cand[i]&bit));if(cw.length<2)continue;const rows=new Set(cw.map(i=>Math.floor(i/9)));const cols=new Set(cw.map(i=>i%9));if(rows.size===1){const r=[...rows][0];let ch=false;for(const i of ROWS[r])if(!box.includes(i)&&s.val[i]===0&&(s.cand[i]&bit)){s.cand[i]&=~bit;ch=true;}if(ch)return true;}if(cols.size===1){const c=[...cols][0];let ch=false;for(const i of COLS[c])if(!box.includes(i)&&s.val[i]===0&&(s.cand[i]&bit)){s.cand[i]&=~bit;ch=true;}if(ch)return true;}}}for(const line of [...ROWS,...COLS]){for(let d=1;d<=9;d++){const bit=1<<(d-1);const cw=line.filter(i=>s.val[i]===0&&(s.cand[i]&bit));if(cw.length<2)continue;const boxes=new Set(cw.map(i=>{const r=Math.floor(i/9),c=i%9;return Math.floor(r/3)*3+Math.floor(c/3);}));if(boxes.size===1){const b=[...boxes][0];let ch=false;for(const i of BOXES[b])if(!line.includes(i)&&s.val[i]===0&&(s.cand[i]&bit)){s.cand[i]&=~bit;ch=true;}if(ch)return true;}}}return false;}
+function tNakedSubset(s,k){for(const u of UNITS){const em=u.filter(i=>s.val[i]===0);if(em.length<=k)continue;for(const combo of kcombos(em,k)){let un=0;for(const i of combo)un|=s.cand[i];if(bitcount(un)===k){let ch=false;for(const i of u)if(s.val[i]===0&&!combo.includes(i)&&(s.cand[i]&un)){s.cand[i]&=~un;ch=true;}if(ch)return true;}}}return false;}
+function tHiddenSubset(s,k){for(const u of UNITS){const dc={};for(let d=1;d<=9;d++){const bit=1<<(d-1);const cells=u.filter(i=>s.val[i]===0&&(s.cand[i]&bit));if(cells.length>0)dc[d]=cells;}const digits=Object.keys(dc).map(Number);if(digits.length<=k)continue;for(const combo of kcombos(digits,k)){const cs=new Set();for(const d of combo)for(const i of dc[d])cs.add(i);if(cs.size===k){let mask=0;for(const d of combo)mask|=1<<(d-1);let ch=false;for(const i of cs)if(s.cand[i]&~mask){s.cand[i]&=mask;ch=true;}if(ch)return true;}}}return false;}
+function tXWing(s){for(let d=1;d<=9;d++){const bit=1<<(d-1);const rcs=[];for(let r=0;r<9;r++){const cols=[];for(let c=0;c<9;c++){const i=r*9+c;if(s.val[i]===0&&(s.cand[i]&bit))cols.push(c);}rcs[r]=cols;}for(let r1=0;r1<9;r1++){if(rcs[r1].length!==2)continue;for(let r2=r1+1;r2<9;r2++){if(rcs[r2].length!==2)continue;if(rcs[r1][0]===rcs[r2][0]&&rcs[r1][1]===rcs[r2][1]){const a=rcs[r1][0],b=rcs[r1][1];let ch=false;for(let r=0;r<9;r++){if(r===r1||r===r2)continue;for(const c of [a,b]){const i=r*9+c;if(s.val[i]===0&&(s.cand[i]&bit)){s.cand[i]&=~bit;ch=true;}}}if(ch)return true;}}}const crs=[];for(let c=0;c<9;c++){const rows=[];for(let r=0;r<9;r++){const i=r*9+c;if(s.val[i]===0&&(s.cand[i]&bit))rows.push(r);}crs[c]=rows;}for(let c1=0;c1<9;c1++){if(crs[c1].length!==2)continue;for(let c2=c1+1;c2<9;c2++){if(crs[c2].length!==2)continue;if(crs[c1][0]===crs[c2][0]&&crs[c1][1]===crs[c2][1]){const a=crs[c1][0],b=crs[c1][1];let ch=false;for(let c=0;c<9;c++){if(c===c1||c===c2)continue;for(const r of [a,b]){const i=r*9+c;if(s.val[i]===0&&(s.cand[i]&bit)){s.cand[i]&=~bit;ch=true;}}}if(ch)return true;}}}}return false;}
+function gLogic(board){const s=gInit(board);while(true){if(tNakedSingle(s)||tHiddenSingle(s)||tLocked(s)||tNakedSubset(s,2)||tNakedSubset(s,3)||tHiddenSubset(s,2)||tXWing(s))continue;break;}return s;}
+function gGuessDepth(board){function rec(b){const s=gLogic(b);if(s.val.every(v=>v!==0))return 0;for(let i=0;i<N;i++)if(s.val[i]===0&&s.cand[i]===0)return Infinity;let best=-1,bn=10;for(let i=0;i<N;i++)if(s.val[i]===0){const n=bitcount(s.cand[i]);if(n<bn){bn=n;best=i;}}let bestSub=Infinity;for(let d=1;d<=9;d++)if(s.cand[best]&(1<<(d-1))){const nb=s.val.slice();nb[best]=d;const r=rec(nb);if(r<bestSub)bestSub=r;if(bestSub===0)break;}return 1+bestSub;}return rec(board);}
+function evalPuzzle(board){const s=gLogic(board);if(s.val.every(v=>v!==0))return {guess:0};return {guess:gGuessDepth(board)};}
 
-// Aus voller Lösung Löcher graben, Eindeutigkeit bewahren
-function makePuzzle(diff){
-  const sol = generateFull();
-  const puz = sol.slice();
-  const holesTarget = N - GIVENS[diff];
-  let holes = 0;
-  for(const i of shuffle([...Array(N).keys()])){
-    if(holes >= holesTarget) break;
-    if(puz[i]===0) continue;
-    const backup = puz[i];
-    puz[i]=0;
-    if(countSolutions(puz.slice(),2) !== 1){ puz[i]=backup; }
-    else holes++;
-  }
-  return { sol, puz };
-}
+/* ---------- Stufen & Erzeugung ---------- */
+const LEVELS=[null,
+  {name:'Leicht',desc:'Mit einfachen Schlüssen lösbar',givens:45,logicOnly:true,minGuess:0},
+  {name:'Mittel',desc:'Etwas Kombinieren nötig',givens:36,logicOnly:true,minGuess:0},
+  {name:'Schwer',desc:'Fortgeschrittene Logik',givens:30,logicOnly:true,minGuess:0},
+  {name:'Sehr schwer',desc:'Erfordert Ausprobieren',givens:26,logicOnly:false,minGuess:1},
+  {name:'Experte',desc:'Tieferes Ausprobieren nötig',givens:24,logicOnly:false,minGuess:2},
+  {name:'Diabolisch',desc:'Nur mit hartnäckigem Probieren',givens:22,logicOnly:false,minGuess:3}
+];
+function accept(level,ev){const L=LEVELS[level];return L.logicOnly ? ev.guess===0 : ev.guess>=L.minGuess;}
+function digOnce(givensTarget){const sol=generateFull();const puz=sol.slice();const holes=N-givensTarget;let h=0;for(const i of shuffle([...Array(N).keys()])){if(h>=holes)break;if(puz[i]===0)continue;const bk=puz[i];puz[i]=0;if(countSolutions(puz.slice(),2)!==1)puz[i]=bk;else h++;}return {puz,sol};}
+function generate(level,onDone){const L=LEVELS[level];const start=performance.now();const BUDGET=4500;let best=null;(function attempt(){const {puz,sol}=digOnce(L.givens);const ev=evalPuzzle(puz);if(!best||(!L.logicOnly&&ev.guess>best.ev.guess))best={puz,sol,ev};if(accept(level,ev)||performance.now()-start>BUDGET){onDone(accept(level,ev)?{puz,sol}:{puz:best.puz,sol:best.sol});}else setTimeout(attempt,0);})();}
 
 // Eindeutige Lösung eines Gitters berechnen (für geteilte Links)
 function solveBoard(board){
@@ -306,11 +336,9 @@ function solveBoard(board){
 function lsGet(k){ try{return localStorage.getItem(k);}catch(e){return null;} }
 function lsSet(k,v){ try{localStorage.setItem(k,v);}catch(e){} }
 function lsDel(k){ try{localStorage.removeItem(k);}catch(e){} }
-const SAVE_KEY='sudoku-save-v1', THEME_KEY='sudoku-theme';
-const DLET={leicht:'l',mittel:'m',schwer:'s',experte:'e'};
-const DNAME={l:'leicht',m:'mittel',s:'schwer',e:'experte'};
+const SAVE_KEY='sudoku-save-v2', THEME_KEY='sudoku-theme';
 let solution=[], puzzle=[], cells=[], given=[], notes=[];
-let selected=-1, pencil=false, mistakes=0, diff='mittel';
+let selected=-1, pencil=false, mistakes=0, level=2, generating=false;
 let seconds=0, ticking=null, running=false, undoStack=[];
 
 const boardEl=document.getElementById('board');
@@ -464,13 +492,18 @@ function stopTimer(){ running=false; clearInterval(ticking); }
 function fmt(s){ const m=Math.floor(s/60); return m+':'+String(s%60).padStart(2,'0'); }
 function updateStatus(){ document.getElementById('mistakes').textContent=mistakes; }
 
-function setDiffPills(){
-  document.querySelectorAll('#diff button').forEach(b=>b.setAttribute('aria-pressed', b.dataset.d===diff));
+function setLevelUI(){
+  const L=LEVELS[level];
+  const sl=document.getElementById('level');
+  sl.value=level;
+  sl.style.setProperty('--pct', ((level-1)/5*100)+'%');
+  document.getElementById('levelName').textContent=L.name;
+  if(!generating) document.getElementById('levelDesc').textContent=L.desc;
 }
 
 /* ---------- Auto-Speichern ---------- */
 function save(){
-  lsSet(SAVE_KEY, JSON.stringify({ diff, puzzle, solution, cells, mistakes, seconds,
+  lsSet(SAVE_KEY, JSON.stringify({ level, puzzle, solution, cells, mistakes, seconds,
     notes: notes.map(s=>[...s]) }));
 }
 function restore(){
@@ -478,11 +511,11 @@ function restore(){
   try{
     const d=JSON.parse(raw);
     if(!d.puzzle||d.puzzle.length!==N||!d.cells) return false;
-    diff=d.diff||'mittel'; puzzle=d.puzzle; solution=d.solution;
+    level=d.level||2; puzzle=d.puzzle; solution=d.solution;
     cells=d.cells; given=puzzle.map(v=>v!==0);
     notes=(d.notes||[]).map(a=>new Set(a)); while(notes.length<N) notes.push(new Set());
     mistakes=d.mistakes||0; seconds=d.seconds||0; selected=-1; undoStack=[];
-    setDiffPills(); document.getElementById('time').textContent=fmt(seconds);
+    setLevelUI(); document.getElementById('time').textContent=fmt(seconds);
     updateStatus(); render(); return true;
   }catch(e){ return false; }
 }
@@ -490,16 +523,16 @@ function restore(){
 /* ---------- Geteiltes Rätsel aus Link laden ---------- */
 function loadShared(){
   const h=(location.hash||'').replace(/^#/,'');
-  const m=/^([lmse])([0-9]{81})$/.exec(h);
+  const m=/^([1-6])([0-9]{81})$/.exec(h);
   if(!m) return false;
   const g=m[2].split('').map(Number);
   const sol=solveBoard(g);
   if(!sol) return false;
-  diff=DNAME[m[1]]; puzzle=g.slice(); solution=sol;
+  level=parseInt(m[1]); puzzle=g.slice(); solution=sol;
   cells=g.slice(); given=g.map(v=>v!==0);
   notes=Array.from({length:N},()=>new Set());
   mistakes=0; seconds=0; selected=-1; undoStack=[]; stopTimer();
-  setDiffPills(); document.getElementById('time').textContent='0:00';
+  setLevelUI(); document.getElementById('time').textContent='0:00';
   updateStatus(); render();
   try{ history.replaceState(null,'',location.pathname+location.search); }catch(e){}
   save(); return true;
@@ -507,7 +540,7 @@ function loadShared(){
 
 /* ---------- Teilen-Link ---------- */
 function share(){
-  const url=location.origin+location.pathname+'#'+DLET[diff]+puzzle.join('');
+  const url=location.origin+location.pathname+'#'+level+puzzle.join('');
   const done=()=>toast('Link kopiert – das exakte Rätsel');
   try{
     if(navigator.clipboard&&navigator.clipboard.writeText){
@@ -552,33 +585,36 @@ function checkWin(){
   for(let i=0;i<N;i++){ if(cells[i]!==solution[i]) return; }
   stopTimer();
   lsDel(SAVE_KEY);
-  document.getElementById('wd').textContent=capitalize(diff);
+  document.getElementById('wd').textContent=LEVELS[level].name;
   document.getElementById('wt').textContent=fmt(seconds);
   document.getElementById('wm').textContent=mistakes;
   document.getElementById('win').classList.add('show');
 }
-function capitalize(s){ return s[0].toUpperCase()+s.slice(1); }
 
 /* ---------- Neues Spiel ---------- */
 function newGame(){
+  if(generating) return;
   stopTimer();
   try{ if(location.hash) history.replaceState(null,'',location.pathname+location.search); }catch(e){}
-  document.getElementById('sub').textContent='wird erstellt…';
-  // kurz auslagern, damit der „wird erstellt"-Text rendert
+  generating=true;
+  document.body.classList.add('generating');
+  document.getElementById('levelDesc').textContent='wird erzeugt…';
+  document.getElementById('win').classList.remove('show');
   setTimeout(()=>{
-    const {sol,puz}=makePuzzle(diff);
-    solution=sol; puzzle=puz;
-    cells=puz.slice();
-    given=puz.map(v=>v!==0);
-    notes=Array.from({length:N},()=>new Set());
-    selected=-1; mistakes=0; seconds=0; undoStack=[];
-    document.getElementById('time').textContent='0:00';
-    setDiffPills();
-    updateStatus();
-    document.getElementById('sub').textContent='Eindeutige Lösung garantiert';
-    document.getElementById('win').classList.remove('show');
-    render();
-    save();
+    generate(level, ({puz,sol})=>{
+      solution=sol; puzzle=puz;
+      cells=puz.slice();
+      given=puz.map(v=>v!==0);
+      notes=Array.from({length:N},()=>new Set());
+      selected=-1; mistakes=0; seconds=0; undoStack=[];
+      document.getElementById('time').textContent='0:00';
+      updateStatus();
+      generating=false;
+      document.body.classList.remove('generating');
+      setLevelUI();
+      render();
+      save();
+    });
   },30);
 }
 
@@ -597,12 +633,15 @@ document.addEventListener('keydown',e=>{
 });
 
 /* ---------- Buttons ---------- */
-document.getElementById('diff').addEventListener('click',e=>{
-  const b=e.target.closest('button'); if(!b) return;
-  diff=b.dataset.d;
-  [...document.querySelectorAll('#diff button')].forEach(x=>x.setAttribute('aria-pressed', x===b));
-  newGame();
+const slider=document.getElementById('level');
+slider.addEventListener('input',()=>{
+  level=parseInt(slider.value);
+  const L=LEVELS[level];
+  slider.style.setProperty('--pct', ((level-1)/5*100)+'%');
+  document.getElementById('levelName').textContent=L.name;
+  document.getElementById('levelDesc').textContent=L.desc;
 });
+slider.addEventListener('change',()=>{ newGame(); });
 document.getElementById('newgame').addEventListener('click',newGame);
 document.getElementById('notes').addEventListener('click',togglePencil);
 document.getElementById('undo').addEventListener('click',undo);
@@ -615,7 +654,7 @@ initTheme();
 document.getElementById('theme').addEventListener('click', toggleTheme);
 document.getElementById('share').addEventListener('click', share);
 
-setDiffPills();
+setLevelUI();
 if(!loadShared()){
   if(!restore()){
     newGame();
