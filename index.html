@@ -419,9 +419,18 @@ function select(i){
   render();
 }
 
-function pushUndo(i){
-  undoStack.push({i, val:cells[i], notes:new Set(notes[i]), mistakes});
+function pushUndo(i, peerNoteIndices=[]){
+  const peerNotes=peerNoteIndices.map(p=>({i:p, notes:new Set(notes[p])}));
+  undoStack.push({i, val:cells[i], notes:new Set(notes[i]), peerNotes, mistakes});
   if(undoStack.length>200) undoStack.shift();
+}
+
+function peerNotesToClear(i,n){
+  return PEERS[i].filter(p=>notes[p].has(n));
+}
+
+function clearPeerNotes(peerIndices,n){
+  for(const p of peerIndices) notes[p].delete(n);
 }
 
 function input(n){
@@ -435,10 +444,12 @@ function input(n){
     if(notes[i].has(n)) notes[i].delete(n); else notes[i].add(n);
   } else {
     if(cells[i]===n){ return; }
-    pushUndo(i);
+    const peerNotes=n===solution[i]?peerNotesToClear(i,n):[];
+    pushUndo(i,peerNotes);
     const wasWrong = cells[i]!==0 && cells[i]!==solution[i];
     cells[i]=n;
     notes[i].clear();
+    clearPeerNotes(peerNotes,n);
     if(n!==solution[i] && !wasWrong){ mistakes++; updateStatus(); }
     else if(n!==solution[i]){ /* immer noch falsch, kein Doppelzählen */ }
   }
@@ -461,6 +472,7 @@ function undo(){
   const u=undoStack.pop();
   if(!u) return;
   cells[u.i]=u.val; notes[u.i]=new Set(u.notes); mistakes=u.mistakes;
+  for(const p of u.peerNotes||[]) notes[p.i]=new Set(p.notes);
   selected=u.i; updateStatus(); render();
   save();
   cellEls[u.i].focus({preventScroll:true});
@@ -473,8 +485,10 @@ function hint(){
     i=cells.findIndex((v,k)=>!given[k] && v!==solution[k]);
   }
   if(i<0) return;
-  pushUndo(i);
-  cells[i]=solution[i]; notes[i].clear();
+  const n=solution[i];
+  const peerNotes=peerNotesToClear(i,n);
+  pushUndo(i,peerNotes);
+  cells[i]=n; notes[i].clear(); clearPeerNotes(peerNotes,n);
   selected=i; render(); save(); checkWin();
 }
 
