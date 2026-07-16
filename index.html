@@ -21,6 +21,8 @@
     --same:#C6DCF2;
     --bad:#C24A41;
     --bad-bg:#F7E3E0;
+    --hyp:#A65A12;
+    --hyp-bg:#FFF0D9;
     --accent:#2D5BA8;
     --muted:#6C7178;
     --done:#F4F2EC;
@@ -30,7 +32,8 @@
   :root[data-theme="dark"]{
     --bg:#15171C; --panel:#1E222A; --ink:#E8E9EC; --pen:#7FB0F0; --pencil:#79818B;
     --line:#31363F; --bold:#5A626E; --sel:#26425F; --peer:#262B33; --same:#2E4A66;
-    --bad:#E0756B; --bad-bg:#3A2624; --accent:#5C8BD6; --muted:#8A9099; --done:#262B33;
+    --bad:#E0756B; --bad-bg:#3A2624; --hyp:#F0A55B; --hyp-bg:#3A2C20;
+    --accent:#5C8BD6; --muted:#8A9099; --done:#262B33;
   }
   html{transition:background .2s}
   *{box-sizing:border-box}
@@ -113,11 +116,15 @@
   .cell.row8{border-bottom:none}
   .cell.given{color:var(--ink);font-weight:600}
   .cell.entry{color:var(--pen);font-weight:500}
+  .cell.hypothesis{color:var(--hyp);background:var(--hyp-bg)}
+  .cell.assumption-origin{box-shadow:inset 0 0 0 2px var(--hyp)}
   .cell.bad{color:var(--bad);background:var(--bad-bg)}
+  .cell.contradiction{color:var(--bad);background:var(--bad-bg)}
   .cell.peer{background:var(--peer)}
   .cell.same{background:var(--same)}
   .cell.sel{background:var(--sel);box-shadow:inset 0 0 0 2px var(--accent)}
   .cell.bad.sel{box-shadow:inset 0 0 0 2px var(--bad)}
+  .cell.contradiction.sel{box-shadow:inset 0 0 0 2px var(--bad)}
   .cell:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--accent)}
   .notes{position:absolute;inset:0;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);padding:1px}
   .notes span{font-family:var(--ui);font-weight:500;color:var(--pencil);font-size:clamp(7px,1.9vw,11px);display:flex;align-items:center;justify-content:center}
@@ -142,6 +149,26 @@
   }
   .tools button:hover{background:var(--peer)}
   .tools button[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .tools button:disabled{color:var(--pencil);cursor:not-allowed;background:var(--done)}
+  .tools #assume{grid-column:1/-1}
+
+  /* Assumption mode */
+  .assumption-panel{display:none;margin:0 0 12px;padding:11px 13px;border:1px solid var(--hyp);
+    border-radius:10px;background:var(--hyp-bg);color:var(--ink)}
+  .assumption-panel.show{display:block}
+  .assumption-head{display:flex;align-items:center;gap:8px;font-size:13px}
+  .assumption-tag{border-radius:999px;background:var(--hyp);color:#fff;padding:3px 8px;
+    font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+  .assumption-message{margin:7px 0 9px;color:var(--muted);font-size:12px;line-height:1.4}
+  .assumption-message.bad{color:var(--bad);font-weight:500}
+  .assumption-actions{display:flex;gap:6px;justify-content:flex-end}
+  .assumption-actions button{border:1px solid var(--line);background:var(--panel);border-radius:8px;
+    padding:7px 10px;color:var(--ink);font:500 11.5px var(--ui);cursor:pointer}
+  .assumption-actions button:hover{background:var(--peer)}
+  .assumption-actions button:disabled{opacity:.5;cursor:not-allowed}
+  .assumption-actions .primary{background:var(--hyp);border-color:var(--hyp);color:#fff}
+  .assumption-actions[hidden]{display:none}
+  body.assumption-mode .board{border-color:var(--hyp)}
 
   footer{margin-top:22px;text-align:center;color:var(--muted);font-size:11.5px;line-height:1.6}
   footer a{color:var(--accent);text-decoration:none}
@@ -193,6 +220,19 @@
     </span>
   </div>
 
+  <div class="assumption-panel" id="assumptionPanel" aria-live="polite">
+    <div class="assumption-head">
+      <span class="assumption-tag">Annahme</span>
+      <strong id="assumptionTitle"></strong>
+    </div>
+    <p class="assumption-message" id="assumptionMessage"></p>
+    <div class="assumption-actions" id="assumptionActions">
+      <button id="checkAssumption">Prüfen</button>
+      <button id="rejectAssumption">Abbrechen</button>
+      <button id="keepAssumption" class="primary">Übernehmen</button>
+    </div>
+  </div>
+
   <div class="board" id="board" role="grid" aria-label="Sudoku-Gitter"></div>
 
   <div class="pad" id="pad"></div>
@@ -201,10 +241,11 @@
     <button id="undo">Rückgängig</button>
     <button id="erase">Löschen</button>
     <button id="hint">Hinweis</button>
+    <button id="assume" aria-pressed="false">Annahme testen</button>
   </div>
 
   <footer>
-    Klicke ein Feld oder nutze Pfeiltasten · Ziffern 1–9 zum Eintragen · <b>N</b> Notizen · Entf zum Löschen<br>
+    Klicke ein Feld oder nutze Pfeiltasten · Ziffern 1–9 zum Eintragen · <b>N</b> Notizen · <b>A</b> Annahme · Entf zum Löschen<br>
     Läuft komplett im Browser – einfach als <code>index.html</code> bei GitHub Pages ablegen.
   </footer>
 </main>
@@ -340,6 +381,7 @@ const SAVE_KEY='sudoku-save-v2', THEME_KEY='sudoku-theme';
 let solution=[], puzzle=[], cells=[], given=[], notes=[];
 let selected=-1, pencil=false, mistakes=0, level=2, generating=false;
 let seconds=0, ticking=null, running=false, undoStack=[];
+let assumption=null, assumptionPending=null;
 
 const boardEl=document.getElementById('board');
 const padEl=document.getElementById('pad');
@@ -384,12 +426,17 @@ function render(){
     if(v!==0){
       d.textContent=v;
       d.classList.add(given[i]?'given':'entry');
-      if(!given[i] && v!==solution[i]) d.classList.add('bad');
+      if(assumption && !given[i] && v!==assumption.snapshot.cells[i]) d.classList.add('hypothesis');
+      if(assumption && i===assumption.origin) d.classList.add('assumption-origin');
+      if(!assumption && !given[i] && v!==solution[i]) d.classList.add('bad');
     } else if(notes[i].size){
       const wrap=document.createElement('div'); wrap.className='notes';
       for(let n=1;n<=9;n++){ const s=document.createElement('span'); s.textContent=notes[i].has(n)?n:''; wrap.appendChild(s); }
       d.appendChild(wrap);
     }
+  }
+  if(assumption && assumption.contradiction){
+    for(const i of assumption.contradiction.cells) cellEls[i].classList.add('contradiction');
   }
   // Hervorhebungen
   if(selected>=0){
@@ -414,14 +461,35 @@ function render(){
 
 /* ---------- Interaktion ---------- */
 function select(i){
+  if(assumptionPending && assumptionPending.origin!==i){
+    assumptionPending=null;
+    updateAssumptionUI();
+  }
   selected=i;
   cellEls[i].focus({preventScroll:true});
   render();
 }
 
+function captureBoard(){
+  return {cells:cells.slice(), notes:notes.map(s=>new Set(s)), mistakes};
+}
+
+function restoreBoard(snapshot){
+  cells=snapshot.cells.slice();
+  notes=snapshot.notes.map(s=>new Set(s));
+  mistakes=snapshot.mistakes;
+  updateStatus();
+}
+
 function pushUndo(i, peerNoteIndices=[]){
   const peerNotes=peerNoteIndices.map(p=>({i:p, notes:new Set(notes[p])}));
-  undoStack.push({i, val:cells[i], notes:new Set(notes[i]), peerNotes, mistakes});
+  const stack=assumption?assumption.undoStack:undoStack;
+  stack.push({i, val:cells[i], notes:new Set(notes[i]), peerNotes, mistakes});
+  if(stack.length>200){ if(assumption) stack.splice(1,1); else stack.shift(); }
+}
+
+function pushBoardUndo(snapshot){
+  undoStack.push({board:snapshot});
   if(undoStack.length>200) undoStack.shift();
 }
 
@@ -433,52 +501,176 @@ function clearPeerNotes(peerIndices,n){
   for(const p of peerIndices) notes[p].delete(n);
 }
 
-function input(n){
+function cellName(i){
+  const [r,c]=rc(i);
+  return `Z${r+1}S${c+1}`;
+}
+
+function findContradiction(board){
+  const units=[
+    ...ROWS.map((cells,i)=>({cells,name:`Zeile ${i+1}`})),
+    ...COLS.map((cells,i)=>({cells,name:`Spalte ${i+1}`})),
+    ...BOXES.map((cells,i)=>({cells,name:`Block ${i+1}`}))
+  ];
+  for(const unit of units){
+    const seen=new Map();
+    for(const i of unit.cells){
+      const n=board[i];
+      if(n===0) continue;
+      if(seen.has(n)) return {cells:[seen.get(n),i],message:`${unit.name} enthält die ${n} zweimal.`};
+      seen.set(n,i);
+    }
+  }
+  const legal=board.map((v,i)=>v===0?candidates(board,i):[]);
+  for(let i=0;i<N;i++){
+    if(board[i]===0 && legal[i].length===0){
+      return {cells:[i],message:`${cellName(i)} hat keinen möglichen Kandidaten mehr.`};
+    }
+  }
+  for(const unit of units){
+    for(let n=1;n<=9;n++){
+      if(unit.cells.some(i=>board[i]===n)) continue;
+      if(!unit.cells.some(i=>board[i]===0&&legal[i].includes(n))){
+        return {cells:unit.cells.slice(),message:`In ${unit.name} gibt es keinen möglichen Platz mehr für die ${n}.`};
+      }
+    }
+  }
+  return null;
+}
+
+function updateAssumptionState(){
+  if(!assumption) return;
+  assumption.contradiction=findContradiction(cells);
+  assumption.status='Löse innerhalb dieses Zweigs weiter oder prüfe die Annahme.';
+  updateAssumptionUI();
+}
+
+function updateAssumptionUI(){
+  const panel=document.getElementById('assumptionPanel');
+  const actions=document.getElementById('assumptionActions');
+  const title=document.getElementById('assumptionTitle');
+  const message=document.getElementById('assumptionMessage');
+  const assumeBtn=document.getElementById('assume');
+  const hintBtn=document.getElementById('hint');
+  const active=!!assumption;
+  const visible=active||!!assumptionPending;
+  panel.classList.toggle('show',visible);
+  document.body.classList.toggle('assumption-mode',visible);
+  assumeBtn.setAttribute('aria-pressed',visible);
+  hintBtn.disabled=active;
+  if(!visible) return;
+  if(assumptionPending){
+    title.textContent=`Kandidat für ${cellName(assumptionPending.origin)} wählen`;
+    message.textContent=`Mögliche Kandidaten: ${assumptionPending.candidates.join(', ')}`;
+    message.classList.remove('bad');
+    actions.hidden=true;
+    return;
+  }
+  actions.hidden=false;
+  title.textContent=`${cellName(assumption.origin)} = ${assumption.digit}`;
+  const contradiction=assumption.contradiction;
+  message.textContent=contradiction?`Widerspruch: ${contradiction.message}`:assumption.status;
+  message.classList.toggle('bad',!!contradiction);
+  document.getElementById('rejectAssumption').textContent=contradiction?'Verwerfen':'Abbrechen';
+  document.getElementById('checkAssumption').disabled=!!contradiction;
+  document.getElementById('keepAssumption').disabled=!!contradiction;
+}
+
+function armAssumption(){
+  if(assumption){ toast('Es ist bereits eine Annahme aktiv.'); return; }
+  if(assumptionPending){ assumptionPending=null; updateAssumptionUI(); render(); return; }
+  if(selected<0||given[selected]||cells[selected]!==0){
+    toast('Wähle zuerst ein leeres Feld.'); return;
+  }
+  if(cells.some((v,i)=>v!==0&&!given[i]&&v!==solution[i])){
+    toast('Korrigiere zuerst die rot markierten Fehler.'); return;
+  }
+  const cs=candidates(cells,selected);
+  if(cs.length<2){ toast(cs.length===1?'Dieses Feld hat bereits eine eindeutige Lösung.':'Dieses Feld hat keinen gültigen Kandidaten.'); return; }
+  assumptionPending={origin:selected,candidates:cs};
+  updateAssumptionUI();
+  render();
+}
+
+function startAssumption(n){
+  const pending=assumptionPending;
+  if(!pending||!pending.candidates.includes(n)){
+    toast('Wähle einen der angezeigten Kandidaten.'); return;
+  }
+  assumption={origin:pending.origin,digit:n,snapshot:captureBoard(),undoStack:[],contradiction:null,
+    status:'Löse innerhalb dieses Zweigs weiter oder prüfe die Annahme.'};
+  assumptionPending=null;
+  selected=assumption.origin;
+  updateAssumptionUI();
+  input(n,true);
+}
+
+function input(n,forceEntry=false){
+  if(assumptionPending&&!assumption){ startAssumption(n); return; }
   if(selected<0) return;
   const i=selected;
   if(given[i]) return;
+  if(assumption&&i===assumption.origin&&!forceEntry){
+    toast('Die Ausgangsannahme wird über „Abbrechen“ oder „Verwerfen“ zurückgenommen.'); return;
+  }
   if(!running) startTimer();
 
-  if(pencil && cells[i]===0){
+  if(pencil && cells[i]===0&&!forceEntry){
     pushUndo(i);
     if(notes[i].has(n)) notes[i].delete(n); else notes[i].add(n);
   } else {
     if(cells[i]===n){ return; }
-    const peerNotes=n===solution[i]?peerNotesToClear(i,n):[];
+    const peerNotes=(assumption||n===solution[i])?peerNotesToClear(i,n):[];
     pushUndo(i,peerNotes);
     const wasWrong = cells[i]!==0 && cells[i]!==solution[i];
     cells[i]=n;
     notes[i].clear();
     clearPeerNotes(peerNotes,n);
-    if(n!==solution[i] && !wasWrong){ mistakes++; updateStatus(); }
-    else if(n!==solution[i]){ /* immer noch falsch, kein Doppelzählen */ }
+    if(!assumption&&n!==solution[i]&&!wasWrong){ mistakes++; updateStatus(); }
+    else if(!assumption&&n!==solution[i]){ /* immer noch falsch, kein Doppelzählen */ }
   }
+  updateAssumptionState();
   render();
   save();
   checkWin();
 }
 
 function erase(){
+  if(assumptionPending){ assumptionPending=null; updateAssumptionUI(); render(); return; }
   if(selected<0) return;
   const i=selected;
   if(given[i]) return;
+  if(assumption&&i===assumption.origin){
+    toast('Die Ausgangsannahme wird über „Abbrechen“ oder „Verwerfen“ zurückgenommen.'); return;
+  }
   pushUndo(i);
   cells[i]=0; notes[i].clear();
+  updateAssumptionState();
   render();
   save();
 }
 
 function undo(){
-  const u=undoStack.pop();
+  if(assumptionPending){ assumptionPending=null; updateAssumptionUI(); render(); return; }
+  const stack=assumption?assumption.undoStack:undoStack;
+  if(assumption&&stack.length<=1){ toast('Die Ausgangsannahme wird über „Abbrechen“ verworfen.'); return; }
+  const u=stack.pop();
   if(!u) return;
-  cells[u.i]=u.val; notes[u.i]=new Set(u.notes); mistakes=u.mistakes;
-  for(const p of u.peerNotes||[]) notes[p.i]=new Set(p.notes);
-  selected=u.i; updateStatus(); render();
+  if(u.board){
+    restoreBoard(u.board);
+  } else {
+    cells[u.i]=u.val; notes[u.i]=new Set(u.notes); mistakes=u.mistakes;
+    for(const p of u.peerNotes||[]) notes[p.i]=new Set(p.notes);
+    selected=u.i; updateStatus();
+  }
+  updateAssumptionState();
+  render();
   save();
-  cellEls[u.i].focus({preventScroll:true});
+  if(selected>=0) cellEls[selected].focus({preventScroll:true});
 }
 
 function hint(){
+  if(assumption||assumptionPending){ toast('Hinweise sind während einer Annahme deaktiviert.'); return; }
   let i=selected;
   if(i<0 || given[i] || cells[i]===solution[i]){
     // erstes leeres/falsches Feld suchen
@@ -495,6 +687,64 @@ function hint(){
 function togglePencil(){
   pencil=!pencil;
   document.getElementById('notes').setAttribute('aria-pressed', pencil);
+}
+
+function checkAssumptionBranch(){
+  if(!assumption) return;
+  updateAssumptionState();
+  if(assumption.contradiction){ render(); return; }
+  if(countSolutions(cells.slice(),1)===0){
+    assumption.contradiction={cells:[assumption.origin],
+      message:'Aus diesem Zweig lässt sich keine gültige Lösung mehr bilden.'};
+  } else {
+    assumption.status='Kein Widerspruch: Dieser Zweig kann zu einer gültigen Lösung führen.';
+  }
+  updateAssumptionUI();
+  render();
+}
+
+function rejectAssumptionBranch(){
+  if(assumptionPending){ assumptionPending=null; updateAssumptionUI(); render(); return; }
+  if(!assumption) return;
+  const rejected=assumption;
+  const disproved=!!rejected.contradiction;
+  assumption=null;
+  assumptionPending=null;
+  restoreBoard(rejected.snapshot);
+  selected=rejected.origin;
+  let noteRemoved=false;
+  if(disproved&&notes[rejected.origin].has(rejected.digit)){
+    pushBoardUndo(captureBoard());
+    notes[rejected.origin].delete(rejected.digit);
+    noteRemoved=true;
+  }
+  updateAssumptionUI();
+  render();
+  save();
+  cellEls[selected].focus({preventScroll:true});
+  const result=noteRemoved?`Annahme verworfen: ${rejected.digit} wurde aus ${cellName(rejected.origin)} entfernt.`
+    :`Annahme widerlegt: ${cellName(rejected.origin)} kann nicht ${rejected.digit} sein.`;
+  toast(disproved?result:'Annahme abgebrochen.');
+}
+
+function keepAssumptionBranch(){
+  if(!assumption) return;
+  updateAssumptionState();
+  if(assumption.contradiction){ render(); return; }
+  if(countSolutions(cells.slice(),1)===0){
+    assumption.contradiction={cells:[assumption.origin],
+      message:'Aus diesem Zweig lässt sich keine gültige Lösung mehr bilden.'};
+    updateAssumptionUI(); render(); return;
+  }
+  const snapshot=assumption.snapshot;
+  assumption=null;
+  assumptionPending=null;
+  pushBoardUndo(snapshot);
+  updateAssumptionUI();
+  render();
+  save();
+  checkWin();
+  toast('Annahme übernommen.');
 }
 
 /* ---------- Timer & Status ---------- */
@@ -517,8 +767,9 @@ function setLevelUI(){
 
 /* ---------- Auto-Speichern ---------- */
 function save(){
-  lsSet(SAVE_KEY, JSON.stringify({ level, puzzle, solution, cells, mistakes, seconds,
-    notes: notes.map(s=>[...s]) }));
+  const state=assumption?assumption.snapshot:{cells,notes,mistakes};
+  lsSet(SAVE_KEY, JSON.stringify({ level, puzzle, solution, cells:state.cells,
+    mistakes:state.mistakes, seconds, notes:state.notes.map(s=>[...s]) }));
 }
 function restore(){
   const raw=lsGet(SAVE_KEY); if(!raw) return false;
@@ -529,6 +780,7 @@ function restore(){
     cells=d.cells; given=puzzle.map(v=>v!==0);
     notes=(d.notes||[]).map(a=>new Set(a)); while(notes.length<N) notes.push(new Set());
     mistakes=d.mistakes||0; seconds=d.seconds||0; selected=-1; undoStack=[];
+    assumption=null; assumptionPending=null; updateAssumptionUI();
     setLevelUI(); document.getElementById('time').textContent=fmt(seconds);
     updateStatus(); render(); return true;
   }catch(e){ return false; }
@@ -545,7 +797,8 @@ function loadShared(){
   level=parseInt(m[1]); puzzle=g.slice(); solution=sol;
   cells=g.slice(); given=g.map(v=>v!==0);
   notes=Array.from({length:N},()=>new Set());
-  mistakes=0; seconds=0; selected=-1; undoStack=[]; stopTimer();
+  mistakes=0; seconds=0; selected=-1; undoStack=[]; assumption=null; assumptionPending=null; stopTimer();
+  updateAssumptionUI();
   setLevelUI(); document.getElementById('time').textContent='0:00';
   updateStatus(); render();
   try{ history.replaceState(null,'',location.pathname+location.search); }catch(e){}
@@ -597,6 +850,11 @@ function toggleTheme(){
 /* ---------- Gewinn ---------- */
 function checkWin(){
   for(let i=0;i<N;i++){ if(cells[i]!==solution[i]) return; }
+  if(assumption){
+    assumption.status='Die Lösung ist gültig. Du kannst die Annahme jetzt übernehmen.';
+    updateAssumptionUI();
+    return;
+  }
   stopTimer();
   lsDel(SAVE_KEY);
   document.getElementById('wd').textContent=LEVELS[level].name;
@@ -609,6 +867,7 @@ function checkWin(){
 function newGame(){
   if(generating) return;
   stopTimer();
+  assumption=null; assumptionPending=null; updateAssumptionUI();
   try{ if(location.hash) history.replaceState(null,'',location.pathname+location.search); }catch(e){}
   generating=true;
   document.body.classList.add('generating');
@@ -620,7 +879,8 @@ function newGame(){
       cells=puz.slice();
       given=puz.map(v=>v!==0);
       notes=Array.from({length:N},()=>new Set());
-      selected=-1; mistakes=0; seconds=0; undoStack=[];
+      selected=-1; mistakes=0; seconds=0; undoStack=[]; assumption=null; assumptionPending=null;
+      updateAssumptionUI();
       document.getElementById('time').textContent='0:00';
       updateStatus();
       generating=false;
@@ -634,9 +894,11 @@ function newGame(){
 
 /* ---------- Tastatur ---------- */
 document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&(assumption||assumptionPending)){ rejectAssumptionBranch(); e.preventDefault(); return; }
   if(e.key>='1'&&e.key<='9'){ input(parseInt(e.key)); e.preventDefault(); return; }
   if(e.key==='Backspace'||e.key==='Delete'||e.key==='0'){ erase(); e.preventDefault(); return; }
   if(e.key==='n'||e.key==='N'){ togglePencil(); return; }
+  if(e.key==='a'||e.key==='A'){ armAssumption(); return; }
   if(e.key==='h'||e.key==='H'){ hint(); return; }
   if(selected<0){ if(e.key.startsWith('Arrow')){ select(40); e.preventDefault(); } return; }
   let [r,c]=rc(selected);
@@ -661,6 +923,10 @@ document.getElementById('notes').addEventListener('click',togglePencil);
 document.getElementById('undo').addEventListener('click',undo);
 document.getElementById('erase').addEventListener('click',erase);
 document.getElementById('hint').addEventListener('click',hint);
+document.getElementById('assume').addEventListener('click',armAssumption);
+document.getElementById('checkAssumption').addEventListener('click',checkAssumptionBranch);
+document.getElementById('rejectAssumption').addEventListener('click',rejectAssumptionBranch);
+document.getElementById('keepAssumption').addEventListener('click',keepAssumptionBranch);
 document.getElementById('again').addEventListener('click',newGame);
 
 /* ---------- Start ---------- */
